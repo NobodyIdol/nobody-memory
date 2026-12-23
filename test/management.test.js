@@ -234,7 +234,11 @@ test('workspace summaries include open unsaved stores and tolerate no data direc
 
 test('bundle manifest exposes the client panel and keeps the expected module paths', () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.name, '@local/nobody-memory')
+  assert.equal(pkg.name, 'dsh-nobody-memory')
+  assert.equal(pkg.private, undefined)
+  assert.equal(pkg.publishConfig.access, 'public')
+  assert.equal(pkg.scripts.prepublishOnly, 'node --test test/*.test.js')
+  assert.ok(!pkg.name.startsWith('@local/'))
   assert.equal(pkg.exports['./client'], './client.js')
   assert.equal(pkg.repository.type, 'git')
   assert.equal(pkg.repository.url, 'git+https://github.com/NobodyIdol/nobody-memory.git')
@@ -246,6 +250,10 @@ test('bundle manifest exposes the client panel and keeps the expected module pat
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
+  const patch = fs.readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patch, new RegExp(`name:\\s*'?${pkg.name}'?`))
+  const client = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.ok(client.includes(`id: '${pkg.name}'`))
   assert.ok(pkg.files.includes('client.js'))
   assert.ok(pkg.files.includes('src'))
   assert.ok(fs.existsSync(new URL('../client.js', import.meta.url)))

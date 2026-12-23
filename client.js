@@ -1,6 +1,6 @@
 /* Nobody-Memory settings panel. Plain browser module, no build step. */
 window.__ModuleLoader__.load({
-  id: '@local/nobody-memory',
+  id: 'dsh-nobody-memory',
   factory(require) {
     const React = require('react')
     const h = React.createElement

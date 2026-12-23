@@ -1,6 +1,6 @@
 # Nobody-Memory
 
-`@local/nobody-memory`（显示名 **Nobody-Memory**；原名 `@local/lingshu-workspace-memory` / 灵枢 · 工作区记忆）是一个**可独立运行的本地全自动工作区记忆插件**：v0.1–v0.4 曾作为灵枢（`@furongjun1999/dsh-memory`）的叠加层，v0.5.0 起原生实现自动记忆/召回，v0.6.0 起本机已卸载灵枢、不再依赖其包；v0.8.0 起默认**全自动记忆**——自动提取暂定记忆、按证据和间隔强化晋升（暂定→稳定→核心），用户主要纠正或删除。它**按工作区**记住跨会话的偏好、约定、决策与踩坑结论，把同一会话聚成主题，带入当前主题高频术语与跨主题通用词；并原生自动保存/召回对话片段（脱敏）。
+`dsh-nobody-memory`（显示名 **Nobody-Memory**；npm 包名；旧本地包名 `@local/nobody-memory`，最早名为 `@local/lingshu-workspace-memory` / 灵枢 · 工作区记忆）是一个**可独立运行的本地全自动工作区记忆插件**：v0.1–v0.4 曾作为灵枢（`@furongjun1999/dsh-memory`）的叠加层，v0.5.0 起原生实现自动记忆/召回，v0.6.0 起本机已卸载灵枢、不再依赖其包；v0.8.0 起默认**全自动记忆**——自动提取暂定记忆、按证据和间隔强化晋升（暂定→稳定→核心），用户主要纠正或删除。它**按工作区**记住跨会话的偏好、约定、决策与踩坑结论，把同一会话聚成主题，带入当前主题高频术语与跨主题通用词；并原生自动保存/召回对话片段（脱敏）。
 
 当前版本 `0.8.1`（schema v2）。v0.2 新增会话主题聚类、主题内 lift 加权术语排序、跨主题通用词判定、按主题注入、主题作用域条目、可配置额外停用词、词边界分词；v0.2.1 改名 Nobody-Memory；v0.3.0 加入候选记忆确认流；v0.4.0 加入 **Settings → Nobody-Memory 可视化管理面板**、Host 管理 API 与手动主题管理；v0.5.0 加入**原生情景记忆**（脱敏后本地保存用户消息片段、同工作区跨会话自动召回）；v0.6.0 完成旧灵枢情境数据迁移并从本机卸载灵枢；v0.7.0 加入 **BM25 + 主题词扩展召回、时间衰减、TTL 过期、冲突提示与团队导入导出**；v0.8.0 加入全自动记忆状态机、纠正/删除墓碑、睡眠整理与可选模型提炼；**v0.8.1 将设置面板改为“自动优先”布局**：自动主题只读展示、手动工具折叠、空候选区隐藏。
 
@@ -170,7 +170,7 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 
 ```yaml
 - id: nobody-memory
-  name: '@local/nobody-memory'
+  name: 'dsh-nobody-memory'
   config:
     minSessions: 2
     injectChars: 1000
@@ -198,8 +198,9 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 ## 安装与验证
 
 - 运行环境：DSH `0.3.0-rc.3`（当前 `engines.dsh: ^0.3.0-rc.3`，允许 0.3.x 后续 rc）。v0.1–v0.4 曾与 `@furongjun1999/dsh-memory` 0.12.1 配合；**v0.6.0 起独立运行，本机已卸载灵枢包**，不依赖它的任何代码或服务。v0.1 曾在 DSH `0.3.0-rc.4` 上验证；v0.2、v0.2.1 与 v0.5.0/v0.6.0 在 DSH `0.3.0-rc.3` 上验证（见下）。引擎范围如遇到更早的 0.3.0-rc 被拒，会明确报 `incompatible-version`，需要按实际运行版本调整范围。
-- 获取代码：`git clone https://github.com/NobodyIdol/nobody-memory.git`（也可从 GitHub 下载仓库压缩包并解压）。
-- 安装方式：在 DSH 的插件管理中用 **Add plugin** 选择克隆/解压后的仓库目录，或由助手用 `plugin_manager install_bundle` 安装。目录安装是链接到该目录；修改文件后需要让 profile 重新组合（例如切一次插件开关或重启），不会自动热更新 Host 端。
+- npm 安装（推荐）：`dsh plugin --profile <profile> add dsh-nobody-memory`，或在 DSH 的插件管理页用 **Add plugin** 输入 `dsh-nobody-memory` 安装。
+- 获取代码（源码/目录安装）：`git clone https://github.com/NobodyIdol/nobody-memory.git`（也可从 GitHub 下载仓库压缩包并解压）。
+- 源码/目录安装：在 DSH 的插件管理中用 **Add plugin** 选择克隆/解压后的仓库目录，或由助手用 `plugin_manager install_bundle` 安装。目录安装是链接到该目录；修改文件后需要让 profile 重新组合（例如切一次插件开关或重启），不会自动热更新 Host 端。
 - 自动化测试：`node --test test/*.test.js`（本机用 DSH 自带 Electron 的 Node 24 运行）。v0.8.0 测试集共 **59 项**：v0.7.0 的 50 项 + 7 项全自动记忆测试（暂定→稳定→核心证据/独立会话/跨度晋升、墓碑阻止复发与显式覆盖、纠正封存/旧文本墓碑/新内容强化/编辑纠正、实时自动提取与 episode 标记、睡眠本地+模拟模型提炼/引用校验/幂等/暂定淘汰、分批与跨时间强化、提示构建/响应解析/模拟 LLM 流）+ 2 项插件集成测试（默认自动记忆 + `correct`、`consolidate` 动作 + turn/end 定时整理）。
 
 ### 已实现但未自动化的部分
@@ -214,7 +215,7 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 
 ### 本机验证记录
 
-> v0.1 / v0.2 记录中保留了当时的旧名 `@local/lingshu-workspace-memory`、显示名“灵枢 · 工作区记忆”和旧边界标签；它们只属于历史记录。当前插件名为 **Nobody-Memory**，边界标签为 `<nobody-memory>`。
+> v0.1 / v0.2 记录中保留了当时的旧名 `@local/lingshu-workspace-memory`、显示名“灵枢 · 工作区记忆”和旧边界标签；v0.2.1–v0.8.1 的本机验证记录保留了当时的本地包名 `@local/nobody-memory`。这些只属于历史记录；当前 npm 包名为 `dsh-nobody-memory`，显示名 **Nobody-Memory**，边界标签为 `<nobody-memory>`。
 
 #### v0.1（2026-12-22，DSH 0.3.0-rc.4）
 
