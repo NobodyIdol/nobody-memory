@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Nobody-Memory">
+  <defs>
+    <linearGradient id="lsWmMoon" x1="6" y1="4" x2="26" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b8a7ff"/>
+      <stop offset="1" stop-color="#7d6ce8"/>
+    </linearGradient>
+    <mask id="lsWmCut">
+      <rect width="36" height="36" fill="#fff"/>
+      <circle cx="22.5" cy="14.5" r="9.8" fill="#000"/>
+    </mask>
+  </defs>
+  <g mask="url(#lsWmCut)">
+    <circle cx="17" cy="18" r="12" fill="url(#lsWmMoon)"/>
+  </g>
+  <g fill="#5ad7c5">
+    <circle cx="26.6" cy="24" r="1.9"/>
+    <circle cx="28.8" cy="28.4" r="1.45"/>
+    <circle cx="24.7" cy="29.8" r="1.2"/>
+  </g>
+</svg>

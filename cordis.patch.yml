@@ -1,0 +1,4 @@
+- insert:
+    - id: nobody-memory
+      name: '@local/nobody-memory'
+      config: {}

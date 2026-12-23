@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Nobody-Memory",
+    "description": "Nobody-Memory is a local, project-oriented memory layer: it auto-saves locally redacted user-message snippets per workspace and automatically recalls relevant snippets from other sessions of the same workspace (native in v0.5.0, no dependency on Lingshu). Sessions cluster into topics, terms are ranked by in-topic frequency weighted by lift over the workspace, and the prompt carries only the current topic's terms plus balanced cross-topic general terms. Preferences or conventions discovered in user messages first become pending candidates and turn into official entries only after explicit user approval. Entries can be workspace-wide or bound to a topic, with feedback, forgetting, a visual settings panel and manual topic management. Data stays on this machine and is not shared across workspaces."
+  }
+}

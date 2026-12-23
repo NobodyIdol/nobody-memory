@@ -1,0 +1,62 @@
+{
+  "name": "@local/nobody-memory",
+  "version": "0.8.1",
+  "description": "Nobody-Memory：全自动工程项目记忆层——自动提取暂定记忆、证据强化升级（暂定/稳定/核心）、人工纠正与删除墓碑、睡眠整理、BM25/时间衰减/可选模型提炼；不依赖灵枢。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent-memory",
+    "workspace-memory",
+    "memory",
+    "bm25"
+  ],
+  "homepage": "https://github.com/NobodyIdol/nobody-memory#readme",
+  "bugs": {
+    "url": "https://github.com/NobodyIdol/nobody-memory/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NobodyIdol/nobody-memory.git"
+  },
+  "author": {
+    "name": "NobodyIdol",
+    "url": "https://github.com/NobodyIdol"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "scripts",
+    "docs",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "license": "MIT"
+}
