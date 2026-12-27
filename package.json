@@ -1,6 +1,6 @@
 {
   "name": "dsh-nobody-memory",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Zero-dependency, local-first automatic workspace memory for DeepSeek Harness: evidence-based memory tiers, corrections and tombstones, sleep consolidation, BM25 recall, and optional LLM extraction off by default.",
   "keywords": [
     "dsh",
@@ -46,7 +46,7 @@
     "README.zh.md"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.3"
+    "dsh": "^0.3.0-rc.3 || ^0.4.0-rc.1"
   },
   "scripts": {
     "test": "node --test test/*.test.js",

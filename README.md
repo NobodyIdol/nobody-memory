@@ -10,7 +10,7 @@ It is deliberately small to operate: **no third-party runtime dependencies, no e
 
 - **Package**: `dsh-nobody-memory` on npm — [npmjs.com/package/dsh-nobody-memory](https://www.npmjs.com/package/dsh-nobody-memory)
 - **Repository**: [github.com/NobodyIdol/nobody-memory](https://github.com/NobodyIdol/nobody-memory)
-- **Version**: `0.8.1` (schema v2)
+- **Version**: `0.8.2` (schema v2)
 - **License**: MIT
 
 ## Why Nobody-Memory?
@@ -29,7 +29,7 @@ It is deliberately small to operate: **no third-party runtime dependencies, no e
 
 | | |
 |---|---|
-| DSH requirement | `^0.3.0-rc.3` (`engines.dsh`) |
+| DSH requirement | `^0.3.0-rc.3 \|\| ^0.4.0-rc.1` (`engines.dsh`; supports DSH 0.3.0-rc.3+ and the 0.4.0-rc.1 release line) |
 | Plugin row id | `nobody-memory` |
 | Tool name | `workspace_memory` |
 | Storage | Local JSON: `%USERPROFILE%\.dsh\lingshu-workspace-memory\workspaces\wsp-*.json` (or `$DSH_HOME/lingshu-workspace-memory/...`; legacy directory name kept for data compatibility) |
@@ -65,7 +65,7 @@ After installing and enabling the plugin, open a new session in the target works
 
 ## What gets injected (actual example)
 
-The following blocks are real output from the current store methods on a synthetic workspace with synthetic sample memories. The prompt labels are Chinese in v0.8.1; the entries themselves can be in any language.
+The following blocks are real output from the current store methods on a synthetic workspace with synthetic sample memories. The prompt labels are Chinese in v0.8.2; the entries themselves can be in any language.
 
 **Regular workspace memory block** (`renderInjection`, `maxChars: 1200`):
 
@@ -232,7 +232,7 @@ The repository layout:
 - [Chinese README (full feature reference, config table, verification history)](README.zh.md)
 - [Automatic memory and consolidation design](docs/AUTONOMOUS_MEMORY.md)
 - [Lingshu capability review and migration record](docs/LINGSHU_ABSORPTION.md)
-- Version history: v0.1–v0.4 added topic clustering, candidate confirmation, and the settings panel; v0.5.0 added native episodic memory; v0.6.0 migrated Lingshu data and removed the runtime dependency on Lingshu; v0.7.0 added BM25/topic expansion, decay, TTL, conflicts, and team import/export; v0.8.0 added automatic evidence tiers, corrections/tombstones, and sleep consolidation; v0.8.1 made the settings panel automatic-first; the npm package is published as `dsh-nobody-memory`.
+- Version history: v0.1–v0.4 added topic clustering, candidate confirmation, and the settings panel; v0.5.0 added native episodic memory; v0.6.0 migrated Lingshu data and removed the runtime dependency on Lingshu; v0.7.0 added BM25/topic expansion, decay, TTL, conflicts, and team import/export; v0.8.0 added automatic evidence tiers, corrections/tombstones, and sleep consolidation; v0.8.1 made the settings panel automatic-first; v0.8.2 adds the DSH `0.4.0-rc.1` compatibility declaration; the npm package is published as `dsh-nobody-memory`.
 
 ## License
 
