@@ -6,6 +6,7 @@ import path from 'node:path'
 import { apply } from '../index.js'
 import { WorkspaceMemoryStore } from '../src/store.js'
 import { resolvePathInfo } from '../src/workspace.js'
+import { ReviewLedger } from '../src/review.js'
 
 function setup(dirA, dirB) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-wm-plugin-'))
@@ -84,6 +85,10 @@ test('registers one tool and two prompt sections; rejects bad config', () => {
     assert.throws(() => apply(fakeCtx(), { consolidateBatchSize: 0 }), /consolidateBatchSize/)
     assert.throws(() => apply(fakeCtx(), { consolidateDelayMs: -1 }), /consolidateDelayMs/)
     assert.throws(() => apply(fakeCtx(), { consolidateProvider: 5 }), /consolidateProvider/)
+    assert.throws(() => apply(fakeCtx(), { reviewAi: 'yes' }), /reviewAi/)
+    assert.throws(() => apply(fakeCtx(), { reviewInterval: 'daily' }), /reviewInterval/)
+    assert.throws(() => apply(fakeCtx(), { reviewTimeoutMs: -1 }), /reviewTimeoutMs/)
+    assert.throws(() => apply(fakeCtx(), { reviewProvider: 5 }), /reviewProvider/)
   } finally {
     ctx.dispose()
     ctx.dispose() // idempotent cleanup
@@ -665,5 +670,142 @@ test('consolidate action and turn-end auto consolidation backfill episodes local
     assert.match(after, /AGENTS\.md/)
   } finally {
     ctx2.dispose()
+  }
+})
+
+function fakeReviewLlm(outputRef) {
+  let calls = 0
+  return {
+    get calls() { return calls },
+    async prepareCall(config) {
+      return {
+        config,
+        stream() {
+          calls += 1
+          return (async function* () {
+            yield { type: 'text-delta', index: 0, text: '```json\n' + JSON.stringify(outputRef.current) + '\n```' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          })()
+        },
+      }
+    },
+    stream() { throw new Error('should use prepared stream') },
+  }
+}
+
+test('review tool actions create reports, apply/dismiss suggestions, and never inject model output', async () => {
+  const env = setup()
+  const output = { current: null }
+  const llm = fakeReviewLlm(output)
+  const ctx = fakeCtx({
+    workingDirectory: { get: (s) => s.header.cwd },
+    llm,
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+  })
+  apply(ctx, {
+    dataDir: env.dataDir, bootstrap: false, autoConfirm: true, autoConsolidate: false,
+    episodic: false, autoPropose: false, reviewAi: true, reviewInterval: 'weekly', reviewTimeoutMs: 1000,
+  })
+  try {
+    const s = session('s', env.a)
+    const exec = { agent: { session: s } }
+    const first = await ctx.tool.execute({ action: 'remember', text: 'Always run pnpm test before release.', kind: 'decision' }, exec)
+    const second = await ctx.tool.execute({ action: 'remember', text: 'Never run pnpm test before release.', kind: 'decision' }, exec)
+    const firstId = first.match(/\[(m-[a-z0-9]+)\]/)[1]
+    const secondId = second.match(/\[(m-[a-z0-9]+)\]/)[1]
+    output.current = {
+      summary: 'Two release-test rules conflict.',
+      findings: [{ type: 'conflict', entryIds: [firstId, secondId], severity: 'high', reason: 'Opposite pnpm-test rules.' }],
+      proposals: [
+        { action: 'forget', entryIds: [firstId], reason: 'Conflicting release rule.', confidence: 0.9 },
+        { action: 'mark_outdated', entryIds: [secondId], reason: 'Superseded release rule.', confidence: 0.8 },
+      ],
+    }
+
+    const reviewed = await ctx.tool.execute({ action: 'review' }, exec)
+    assert.equal(llm.calls, 1)
+    assert.match(reviewed, /Two release-test rules conflict\./)
+    assert.match(reviewed, /发现（1）/)
+    assert.match(reviewed, /建议（2 待处理/)
+    const injected = ctx.section.text({ session: s })
+    assert.equal(injected.includes('Two release-test rules conflict.'), false)
+    assert.equal(injected.includes('Opposite pnpm-test rules.'), false)
+    assert.equal(injected.includes('rp-'), false)
+
+    const listed = await ctx.tool.execute({ action: 'reviews', limit: 5 }, exec)
+    assert.match(listed, /Two release-test rules conflict\./)
+    const proposalIds = [...listed.matchAll(/\[(rp-[a-z0-9]+)\]\s+(forget|mark_outdated)/g)].map((match) => match[1])
+    assert.equal(proposalIds.length, 2)
+    const applied = await ctx.tool.execute({ action: 'review_apply', id: proposalIds[0] }, exec)
+    assert.match(applied, /已采纳 AI 自检建议/)
+    const dismissed = await ctx.tool.execute({ action: 'review_dismiss', id: proposalIds[1] }, exec)
+    assert.match(dismissed, /已忽略 AI 自检建议/)
+
+    const key = resolvePathInfo(env.a).key
+    const saved = JSON.parse(fs.readFileSync(path.join(env.dataDir, 'workspaces', key + '.json'), 'utf8'))
+    assert.equal(saved.entries.some((entry) => entry.id === firstId), false)
+    const ledger = JSON.parse(fs.readFileSync(path.join(env.dataDir, 'reviews', key + '.json'), 'utf8'))
+    assert.equal(ledger.reports.length, 1)
+    assert.deepEqual(ledger.reports[0].proposals.map((proposal) => proposal.status), ['applied', 'dismissed'])
+    assert.equal(ledger.reports[0].findings.length, 1)
+    assert.equal(ledger.lastReportId, ledger.reports[0].id)
+  } finally {
+    ctx.dispose()
+  }
+
+  const envOff = setup()
+  const ctxOff = fakeCtx({ workingDirectory: { get: (s) => s.header.cwd }, llm: fakeReviewLlm({ current: {} }) })
+  apply(ctxOff, { dataDir: envOff.dataDir, bootstrap: false, reviewAi: false, autoConsolidate: false })
+  try {
+    const s = session('off', envOff.a)
+    const exec = { agent: { session: s } }
+    const out = await ctxOff.tool.execute({ action: 'review' }, exec)
+    assert.match(out, /未开启/)
+    assert.match(await ctxOff.tool.execute({ action: 'reviews' }, exec), /还没有 AI 自检报告/)
+  } finally {
+    ctxOff.dispose()
+  }
+})
+
+test('a due self-review runs automatically after turn/end and is persisted per workspace', async () => {
+  const env = setup()
+  const info = resolvePathInfo(env.a)
+  const store = new WorkspaceMemoryStore({ dataDir: env.dataDir, info })
+  const entry = store.remember({ kind: 'fact', text: 'Scheduled review target' }).entry
+  store.save()
+  const ledger = new ReviewLedger({ dataDir: env.dataDir, key: info.key })
+  ledger.data.interval = 'weekly'
+  ledger.data.nextDueAt = 0
+  ledger.save()
+
+  const output = {
+    current: {
+      summary: 'Scheduled review ran.',
+      findings: [{ type: 'stale', entryIds: [entry.id], severity: 'low', reason: 'Review can check this entry.' }],
+      proposals: [],
+    },
+  }
+  const llm = fakeReviewLlm(output)
+  const ctx = fakeCtx({
+    workingDirectory: { get: (s) => s.header.cwd },
+    llm,
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+  })
+  apply(ctx, {
+    dataDir: env.dataDir, bootstrap: false, autoConfirm: true, autoConsolidate: false, episodic: false,
+    autoPropose: false, reviewAi: true, reviewInterval: 'weekly', reviewTimeoutMs: 1000, consolidateDelayMs: 50,
+  })
+  try {
+    const s = session('s', env.a)
+    ctx.emit('session/event', s, { type: 'turn/end', seq: 1, time: 1000 })
+    await sleep(350)
+    assert.equal(llm.calls, 1)
+    const saved = JSON.parse(fs.readFileSync(path.join(env.dataDir, 'reviews', info.key + '.json'), 'utf8'))
+    assert.equal(saved.reports.length, 1)
+    assert.equal(saved.reports[0].trigger, 'scheduled')
+    assert.equal(saved.reports[0].summary, 'Scheduled review ran.')
+    assert.ok(saved.nextDueAt > Date.now())
+  } finally {
+    ctx.dispose()
   }
 })

@@ -4,7 +4,7 @@
 
 `dsh-nobody-memory`（显示名 **Nobody-Memory**；npm 包名；旧本地包名 `@local/nobody-memory`，最早名为 `@local/lingshu-workspace-memory` / 灵枢 · 工作区记忆）是一个**可独立运行的本地全自动工作区记忆插件**：v0.1–v0.4 曾作为灵枢（`@furongjun1999/dsh-memory`）的叠加层，v0.5.0 起原生实现自动记忆/召回，v0.6.0 起本机已卸载灵枢、不再依赖其包；v0.8.0 起默认**全自动记忆**——自动提取暂定记忆、按证据和间隔强化晋升（暂定→稳定→核心），用户主要纠正或删除。它**按工作区**记住跨会话的偏好、约定、决策与踩坑结论，把同一会话聚成主题，带入当前主题高频术语与跨主题通用词；并原生自动保存/召回对话片段（脱敏）。
 
-当前版本 `0.8.2`（schema v2）。v0.2 新增会话主题聚类、主题内 lift 加权术语排序、跨主题通用词判定、按主题注入、主题作用域条目、可配置额外停用词、词边界分词；v0.2.1 改名 Nobody-Memory；v0.3.0 加入候选记忆确认流；v0.4.0 加入 **Settings → Nobody-Memory 可视化管理面板**、Host 管理 API 与手动主题管理；v0.5.0 加入**原生情景记忆**（脱敏后本地保存用户消息片段、同工作区跨会话自动召回）；v0.6.0 完成旧灵枢情境数据迁移并从本机卸载灵枢；v0.7.0 加入 **BM25 + 主题词扩展召回、时间衰减、TTL 过期、冲突提示与团队导入导出**；v0.8.0 加入全自动记忆状态机、纠正/删除墓碑、睡眠整理与可选模型提炼；**v0.8.1 将设置面板改为“自动优先”布局**：自动主题只读展示、手动工具折叠、空候选区隐藏；**v0.8.2 扩大 `engines.dsh` 兼容范围，声明支持 DSH `0.4.0-rc.1`**。
+当前版本 `0.9.0`（schema v2）。v0.2 新增会话主题聚类、主题内 lift 加权术语排序、跨主题通用词判定、按主题注入、主题作用域条目、可配置额外停用词、词边界分词；v0.2.1 改名 Nobody-Memory；v0.3.0 加入候选记忆确认流；v0.4.0 加入 **Settings → Nobody-Memory 可视化管理面板**、Host 管理 API 与手动主题管理；v0.5.0 加入**原生情景记忆**（脱敏后本地保存用户消息片段、同工作区跨会话自动召回）；v0.6.0 完成旧灵枢情境数据迁移并从本机卸载灵枢；v0.7.0 加入 **BM25 + 主题词扩展召回、时间衰减、TTL 过期、冲突提示与团队导入导出**；v0.8.0 加入全自动记忆状态机、纠正/删除墓碑、睡眠整理与可选模型提炼；**v0.8.1 将设置面板改为“自动优先”布局**：自动主题只读展示、手动工具折叠、空候选区隐藏；**v0.8.2 扩大 `engines.dsh` 兼容范围，声明支持 DSH `0.4.0-rc.1`**；**v0.9.0 增加可选的定期 AI 自检（每周/每月）与待确认的整理建议**。
 
 ## 做了什么
 
@@ -17,7 +17,7 @@
   - 主题术语列表会排除已判定为通用词的词，避免两行重复；用户可通过 `extraStopwords` 增加本工作区的停用词（最多 200 项，每项 ≤ 40 字符），加载时也会清理已存词表中同名条目。
   - 英文标识符（`dsh-memory`、`workspace_memory`、`@scope/pkg`、`camelCase`）整体计数；fenced code、URL、邮箱、疑似密码/令牌/长随机串在学习前被丢弃。
 - **历史回填**：首次打开某工作区时，通过 DSH 的 `sessionQuery` 扫描该工作区已有的会话（默认最近 40 个会话、最多 5000 条用户消息），回填完成后调用 `rebuildTopics()` 对全部会话做一次从零聚类；之后随新消息增量学习与归类，每条消息按 `session + seq` 只计一次。子代理、side、分叉会话不参与学习。
-- **记忆条目闭环**：一个 `workspace_memory` 工具提供 `status / recall / history / conflicts / glossary / remember / propose / candidates / approve / reject / feedback / correct / consolidate / forget`。`remember` 写入偏好、决策、踩坑、事实等条目并带基础权重；**默认工作区通用**（所有主题可见），可选 `topic: "auto"` 绑定当前主题，或传 `status` 里的主题 id（如 `t-1`）。同一 `kind + text` 在另一个主题重复记住时会自动提升为工作区通用，不会被缩窄成单主题。`feedback` 的 `useful` 提升排序，`wrong/outdated` 使其不再自动注入（仍可用 `recall` 查看并 `restore`）；`forget` 永久删除当前工作区条目并写哈希墓碑；`correct` 纠正旧记忆（旧条目封存、旧文本墓碑、新文本稳定）。v0.7.0 起 `remember` 可带 `ttlDays`，新增只读 `conflicts` 检查；v0.8.0 起默认自动记忆（见下节）。
+- **记忆条目闭环**：一个 `workspace_memory` 工具提供 `status / recall / history / conflicts / glossary / remember / propose / candidates / approve / reject / feedback / correct / consolidate / forget / review / reviews / review_apply / review_dismiss`。`remember` 写入偏好、决策、踩坑、事实等条目并带基础权重；**默认工作区通用**（所有主题可见），可选 `topic: "auto"` 绑定当前主题，或传 `status` 里的主题 id（如 `t-1`）。同一 `kind + text` 在另一个主题重复记住时会自动提升为工作区通用，不会被缩窄成单主题。`feedback` 的 `useful` 提升排序，`wrong/outdated` 使其不再自动注入（仍可用 `recall` 查看并 `restore`）；`forget` 永久删除当前工作区条目并写哈希墓碑；`correct` 纠正旧记忆（旧条目封存、旧文本墓碑、新文本稳定）。v0.7.0 起 `remember` 可带 `ttlDays`，新增只读 `conflicts` 检查；v0.8.0 起默认自动记忆（见下节）。
 - **候选记忆确认流（v0.3.0）**：
   - **自动摘取**：只对新的、真实的人类用户消息生效（历史回填/迁移重学、子代理、side、relay 不摘取），按高精度提示词找候选：显式“记住/记下来/别忘了…”、以后/今后类持续规则、“我们约定/默认/统一/必须/禁止…”、“我喜欢/习惯/偏好…”、英文 `from now on / always / never / prefer / remember…`。句子被切成短规则，去掉“请记住：”“，记住这件事”等包装；疑问句、“以后再说”类空泛说法、代码块、URL、疑似密码/令牌/长数字、过短或过长句子都跳过；每条消息最多 3 条。自动摘取只产生**工作区通用**候选。
   - **显式提出**：助手也可以通过 `workspace_memory action=propose` 把值得长期保留、但尚未得到用户明确同意的偏好/决策/踩坑/事实提为候选（可选 `kind`、`tags`、`pinned`、`topic`；默认工作区通用，`topic:"auto"` 绑定当前主题）。
@@ -73,6 +73,26 @@
 - **睡眠整理（turn/end 后异步）**：默认 `autoConsolidate:true`，回合结束后延迟 `consolidateDelayMs`（默认 1500ms）执行；也可用 `action=consolidate` 手动立即整理。每轮处理最多 `consolidateBatchSize`（默认 20）条尚未 `consolidatedAt` 的片段，从旧到新：对实时阶段未处理过的片段用本地高精度规则补提取；之后重新评估所有等级，并可淘汰低证据且超过 `tentativePruneDays`（默认 45 天）未强化的暂定条目（稳定/核心/人工条目不自动清理；暂定淘汰不加墓碑，可重新学习）。实时已提取的片段在睡眠时只做 `consolidatedAt` 标记，本地规则不重复计数。
 - **可选模型提炼**：默认 `consolidateAi:false`（避免隐藏的模型调用/费用）。设 `consolidateAi:true` 后，睡眠整理会调用 DSH 原生 `llm` 服务（`consolidateProvider`/`consolidateModel` 为空则用当前默认模型选择），要求模型只返回 `[{text, kind, episodeIds}]`；`episodeIds` 必须引用本批次真实片段，否则丢弃（本地证据校验）；最多 8 条、输入片段标为不可信数据。模型失败/超时只降级为本地结果，不影响整理。
 - **状态查询**：`status` 增加“记忆等级：暂定 x / 稳定 y / 核心 z｜自动记入…｜人工纠正…｜墓碑…”以及“自动巩固：上次运行…；待整理片段 N 条”；`recall`/`status` 对已纠正旧条目显示“已被纠正 → 新id”；面板卡片新增等级、证据/独立会话数、来源、纠正次数，编辑提示纠正语义；过期仍显示已过期。
+
+### 定期 AI 自检（v0.9.0）
+
+睡眠整理负责从新片段提取记忆；AI 自检则是对已有记忆做定期质量审计。**默认关闭**，设置 `reviewAi:true` 后才运行；支持每周（7 天）或每月（30 天）。
+
+```yaml
+- id: nobody-memory
+  name: 'dsh-nobody-memory'
+  config:
+    reviewAi: true
+    reviewInterval: weekly   # weekly（每周）或 monthly（每月）
+```
+
+- **调度**：首次开启后，下一个完整周期结束才自动运行；也可在面板点“立即自检”或调用 `workspace_memory action=review`。每个工作区在 `reviews/<wsp-key>.json` 持久化 `nextDueAt`、上次运行时间、运行次数与最后错误；在首次打开工作区、`turn/end` 后检查是否到期，DSH 关闭期间错过的周期会在下次活跃时补跑，不依赖长时间定时器。
+- **输入**：最多 120 条活跃记忆的紧凑快照（正文、类型、等级、主题、标签、证据数、时间）、确定性冲突对、主题与统计。**不会发送原始对话片段**；但会发送这些已存记忆条目，所以开启前请确认所选模型提供方。`reviewProvider`/`reviewModel` 为空时先沿用 `consolidateProvider`/`consolidateModel`，再使用当前默认模型。
+- **输出**：模型只返回 JSON 报告，包含摘要、发现（重复/冲突/过时/证据不足/范围/不清楚）与整理建议。插件校验每个引用只能来自输入快照，未知条目/主题 id 会丢弃；`move_topic` 也只能指向已有主题或工作区通用。建议动作限 `merge / correct / forget / mark_outdated / move_topic`。
+- **人工确认与安全边界**：报告和建议单独保存在 `reviews/<wsp-key>.json`（保留最近 12 份），**不注入系统提示，不计入证据，也不会自动修改记忆**。采纳建议需显式调用 `review_apply`（或面板“采纳”），之后仍走 `correctEntry`、`forget`、`feedback`、`updateEntry` 的正常语义（包括墓碑、封存与纠正记录）；`review_dismiss` 只把建议标记为忽略。
+- **工具**：`review` 立即自检（需 `reviewAi:true`），`reviews` 查看最近报告，`review_apply` / `review_dismiss` 用建议 id 处理单条建议。
+- **失败处理**：模型、路由或超时失败时记录 `lastError`，自动重试至少间隔 6 小时；没有活跃条目时只写一份空报告，不调用模型。失败不会改动任何记忆。
+- **成本与隐私**：默认不调用模型；开启后调用 DSH 原生 `llm` 服务。自检频率低、输入有上限，报告不进入提示词。设置面板的“AI 自检”卡片显示开关状态、周期、上次/下次运行时间、错误、最新报告、发现、待处理建议（可采纳/忽略）和历史报告。
 
 ### 检索质量、时间衰减与生命周期（v0.7.0）
 
@@ -158,6 +178,10 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 | `consolidateProvider` | `''` | 可选模型 provider；空则使用当前默认模型选择 |
 | `consolidateModel` | `''` | 可选模型 model；空则使用当前默认模型选择 |
 | `consolidateTimeoutMs` | `20000` | 模型提炼超时毫秒（1000–120000） |
+| `reviewAi` | `false` | 是否开启定期 AI 自检（默认关闭；开启后调用 DSH `llm` 模型，需配置模型或默认模型） |
+| `reviewInterval` | `weekly` | 自检周期：`weekly`（7 天）/ `monthly`（30 天）；首次开启后一个周期自动运行，也可手动立即运行 |
+| `reviewProvider` / `reviewModel` | `''` | 自检模型路由；空则沿用 `consolidateProvider`/`consolidateModel` 或当前默认模型选择 |
+| `reviewTimeoutMs` | `30000` | 单次自检模型调用超时毫秒（1000–120000） |
 | `extraStopwords` | `[]` | 额外停用词/术语过滤（字符串数组，最多 200 项，每项 ≤ 40 字符）；加载时清理词表中同名条目 |
 | `topicJoinThreshold` | `0.10` | 会话加入已有主题的最低余弦相似度（0.01–0.99） |
 | `topicMergeThreshold` | `0.40` | 两个主题质心合并的最低余弦相似度（≥ join，≤ 0.99） |
@@ -188,7 +212,7 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 
 ## 隐私与边界
 
-- 只保存在本机 `DSH_HOME` 下，不发送到任何网络服务；主题聚类与排名完全在本机、不调用 LLM。
+- 默认只保存在本机 `DSH_HOME` 下，主题聚类与排名完全在本机、不调用 LLM；只有显式开启 `consolidateAi` 或 `reviewAi` 时才调用 DSH `llm` 服务，并把对应片段/记忆条目发送给所选模型提供方。AI 自检报告与建议单独保存在 `reviews/` 账本中，不注入系统提示，也不计入证据。
 - 学习前会过滤疑似密码/口令/令牌（如“密码是…”“token:…”）、Bearer 凭据、长随机串、长数字串、邮箱与 URL。但**词频仍由用户原话派生**：如果某条消息没有命中这些模式却包含敏感内容，其中可能产生术语；不要把密钥贴进对话。显式 `remember` 的内容由助手概括后写入，同样应避免密钥、证件号与完整私聊原文。
 - 本插件**不改动灵枢原有认知图（cg/stg）的全局自动召回**。灵枢自己的记忆仍可能在全局桶里跨工作区浮现；需要那种隔离时应从灵枢上游或其在用配置处理。本插件的条目、词表与工具严格按工作区隔离。
 - 词频只使用用户消息，不学习助手输出；因此一个工作区若只有很少的用户消息，词表会比较稀，主题可能只有单会话或不归属，主要靠 `remember` 条目发挥作用。
@@ -304,6 +328,15 @@ lingshu-workspace-memory/   # 旧目录名保留（数据兼容）
 
 - 兼容性：`engines.dsh` 从 `^0.3.0-rc.3` 扩展为 `^0.3.0-rc.3 || ^0.4.0-rc.1`，保留 0.3.0-rc.3 起的支持，并显式允许最新 0.4.0-rc.1（两个版本线各自显式带预发布标签，避免 0.4.0-rc.1 被 SemVer 预发布规则静默排除）。
 - 验证：维护者已在 DSH `0.4.0-rc.1` 上实测插件可用；自动化 59 项测试全部通过。
+
+#### v0.9.0（2026-12-29，定期 AI 自检）
+
+- 新增 `src/review.js`：按工作区持久化的自检账本、紧凑快照、结构化 LLM 提示/响应校验、建议应用；新增 `reviews/<wsp-key>.json` 报告账本（保留最近 12 份）。
+- 配置新增 `reviewAi`（默认 `false`）、`reviewInterval`（`weekly`/`monthly`）、`reviewProvider`/`reviewModel`、`reviewTimeoutMs`。首次开启后下一个周期自动运行；在首次打开工作区和 `turn/end` 检查到期并串行执行，错过的周期在下次活跃时补跑。
+- 工具新增 `review` / `reviews` / `review_apply` / `review_dismiss`；Host API 新增 `/plugins/nobody-memory/api/review`，设置面板新增“AI 自检”卡片（状态、周期、立即自检、报告、发现、可采纳/忽略建议、历史）。
+- 自检只读取活跃记忆条目（最多 120 条）与确定性冲突/主题/统计，不发送原始 episodes；模型输出只作为审阅报告与待确认建议，不注入提示、不计证据、不改记忆；采纳建议后仍走正常 store 纠正/墓碑/过时/移动主题逻辑。模型失败只记录错误并延迟重试，空工作区不发模型请求。
+- 自动化测试：新增 6 项自检核心/API 测试与 2 项插件集成测试（含 `turn/end` 自动到期执行），全套 **67 项全部通过**；`client.js` 语法检查通过。
+- 未验证项：自检 LLM 路径用模拟流测试，尚未逐一验证真实模型 provider；设置面板的目视与交互验证仍未完成。
 
 ## 后续优化方向（按优先级）
 

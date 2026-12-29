@@ -246,7 +246,7 @@ test('bundle manifest exposes the client panel and keeps the expected module pat
   assert.equal(pkg.homepage, 'https://github.com/NobodyIdol/nobody-memory#readme')
   assert.equal(pkg.author.name, 'NobodyIdol')
   assert.equal(pkg.license, 'MIT')
-  assert.equal(pkg.version, '0.8.2')
+  assert.equal(pkg.version, '0.9.0')
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.3 || ^0.4.0-rc.1')
   assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.includes('dsh-plugin'))
   assert.match(pkg.description, /^Zero-dependency, local-first automatic workspace memory/)

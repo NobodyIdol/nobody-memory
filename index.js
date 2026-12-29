@@ -17,8 +17,16 @@ import crypto from 'node:crypto'
 import { WorkspaceMemoryStore, ENTRY_KINDS, KIND_LABELS, TIER_LABELS, safeInline, TOKENIZER_VERSION } from './src/store.js'
 import { resolveConfig, resolvePathInfo, defaultDataDir } from './src/workspace.js'
 import { extractMessageText } from './src/vocabulary.js'
-import { handleApiRequest, API_PREFIX } from './src/web_api.js'
+import { handleApiRequest, handleReviewRequest, API_PREFIX } from './src/web_api.js'
 import { makeLlmExtractor } from './src/sleep.js'
+import {
+  ReviewLedger,
+  buildReviewSnapshot,
+  validateReviewOutput,
+  makeReviewer,
+  applyReviewProposal as applyStoredReviewProposal,
+  formatReviewReport,
+} from './src/review.js'
 
 export const name = 'nobody-memory'
 export const inject = ['tools', 'systemPrompt']
@@ -44,6 +52,9 @@ export function apply(ctx, rawConfig) {
   const consolidationTimers = new Map()
   const consolidationRunning = new Set()
   const consolidationAgain = new Set()
+  const reviewLedgers = new Map()
+  const reviewTimers = new Map()
+  const reviewRunning = new Set()
   const warned = new Set()
   let stopped = false
 
@@ -139,6 +150,7 @@ export function apply(ctx, rawConfig) {
         store.ensureTopics()
       }
       maybeBootstrap(store)
+      scheduleReviewCheck(store, 5000)
       return store
     } catch (err) {
       warn(`nobody-memory: 无法打开工作区记忆 ${pi.key}：${err instanceof Error ? err.message : String(err)}`, 'open:' + pi.key)
@@ -243,6 +255,163 @@ export function apply(ctx, rawConfig) {
     consolidationTimers.set(key, timer)
   }
 
+  function getReviewLedger(store) {
+    const key = store.data.key
+    let ledger = reviewLedgers.get(key)
+    if (!ledger) {
+      ledger = new ReviewLedger({ dataDir, key })
+      reviewLedgers.set(key, ledger)
+    }
+    return ledger
+  }
+
+  function reviewStateForStore(store) {
+    const now = Date.now()
+    const ledger = getReviewLedger(store)
+    if (config.reviewAi) {
+      try { ledger.ensureScheduled(config.reviewInterval, now) } catch (err) {
+        warn(`nobody-memory: 初始化 AI 自检计划失败：${err instanceof Error ? err.message : String(err)}`, 'review-schedule-init')
+      }
+    }
+    return ledger.publicState({
+      enabled: config.reviewAi,
+      interval: config.reviewInterval,
+      running: reviewRunning.has(store.data.key),
+      now,
+    })
+  }
+
+  function makeReviewerInstance() {
+    try {
+      const llm = service('llm')
+      if (!llm) return { error: 'llm 服务不可用（请先在 DSH 中配置模型）' }
+      const dm = service('agentDefaultModel')
+      const selection = dm && typeof dm.currentSelection === 'function' ? dm.currentSelection() : null
+      const provider = config.reviewProvider || config.consolidateProvider || selection?.provider || ''
+      const model = config.reviewModel || config.consolidateModel || selection?.model || ''
+      if (!provider || !model) return { error: '缺少自检模型 provider/model（请配置 reviewProvider/reviewModel 或默认模型）' }
+      return {
+        reviewer: makeReviewer({ llm, provider, model, timeoutMs: config.reviewTimeoutMs }),
+        provider,
+        model,
+      }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async function runReviewNow(store, options = {}) {
+    if (!store || stopped || !store.alive) return { ok: false, error: '当前不可用' }
+    if (!config.reviewAi) return { ok: false, error: 'AI 自检未开启（reviewAi:false）；请在配置中开启。' }
+    const key = store.data.key
+    if (reviewRunning.has(key)) return { ok: false, busy: true, error: 'AI 自检正在运行，请稍后查看。' }
+    const trigger = options.trigger === 'scheduled' ? 'scheduled' : 'manual'
+    const ledger = getReviewLedger(store)
+    const started = Date.now()
+    reviewRunning.add(key)
+    try {
+      const snapshot = buildReviewSnapshot(store, { now: started })
+      if (snapshot.stats.activeEntries === 0) {
+        const now = Date.now()
+        const report = {
+          id: 'rv-' + now.toString(36).slice(-6) + crypto.randomBytes(2).toString('hex'),
+          createdAt: now,
+          trigger,
+          interval: config.reviewInterval,
+          provider: '',
+          model: '',
+          summary: '当前没有可自检的活跃记忆条目。',
+          findings: [],
+          proposals: [],
+          stats: snapshot.stats,
+          durationMs: 0,
+        }
+        ledger.recordSuccess({ report, interval: config.reviewInterval, now })
+        return { ok: true, skipped: 'empty', report }
+      }
+      const modelInfo = makeReviewerInstance()
+      if (modelInfo.error) throw new Error(modelInfo.error)
+      const raw = await modelInfo.reviewer(snapshot)
+      if (stopped || !store.alive) return { ok: false, error: '插件已卸载，本次自检结果已丢弃。' }
+      const clean = validateReviewOutput(raw, snapshot, { now: Date.now() })
+      const finished = Date.now()
+      const report = {
+        id: 'rv-' + finished.toString(36).slice(-6) + crypto.randomBytes(2).toString('hex'),
+        createdAt: finished,
+        trigger,
+        interval: config.reviewInterval,
+        provider: modelInfo.provider,
+        model: modelInfo.model,
+        summary: clean.summary,
+        findings: clean.findings,
+        proposals: clean.proposals,
+        stats: snapshot.stats,
+        durationMs: finished - started,
+      }
+      ledger.recordSuccess({ report, interval: config.reviewInterval, now: finished })
+      info(`nobody-memory: AI 自检完成 ${key}：发现 ${report.findings.length} 条，建议 ${report.proposals.length} 条`)
+      return { ok: true, report }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (!stopped) {
+        try { ledger.recordError({ error: message, trigger, interval: config.reviewInterval, now: Date.now() }) } catch { /* best effort */ }
+      }
+      warn(`nobody-memory: AI 自检失败（${key}）：${message}`, 'review:' + key)
+      return { ok: false, error: message }
+    } finally {
+      reviewRunning.delete(key)
+    }
+  }
+
+  function scheduleReviewCheck(store, delayMs = 2000) {
+    if (stopped || !config.reviewAi || !store || !store.alive) return
+    const key = store.data.key
+    const ledger = getReviewLedger(store)
+    try { ledger.ensureScheduled(config.reviewInterval, Date.now()) } catch (err) {
+      warn(`nobody-memory: AI 自检计划无效：${err instanceof Error ? err.message : String(err)}`, 'review-schedule:' + key)
+      return
+    }
+    if (!ledger.isDue(Date.now())) return
+    if (reviewRunning.has(key)) return
+    const old = reviewTimers.get(key)
+    if (old) {
+      clearTimeout(old)
+      reviewTimers.delete(key)
+    }
+    const timer = setTimeout(() => {
+      reviewTimers.delete(key)
+      if (stopped || !store.alive) return
+      const current = getReviewLedger(store)
+      if (!current.isDue(Date.now())) return
+      void runReviewNow(store, { trigger: 'scheduled' }).catch(() => {})
+    }, Math.max(50, delayMs))
+    if (typeof timer.unref === 'function') timer.unref()
+    reviewTimers.set(key, timer)
+  }
+
+  function applyReviewProposalById(store, id, time = Date.now()) {
+    const ledger = getReviewLedger(store)
+    const found = ledger.findProposal(id)
+    if (!found) throw new Error(`自检建议不存在：${id}`)
+    if (found.proposal.status !== 'pending') throw new Error(`自检建议已处理（${found.proposal.status}）`)
+    try {
+      const outcome = applyStoredReviewProposal(store, found.proposal, { time })
+      saveNow(store)
+      ledger.decideProposal(id, 'applied', { time, result: outcome })
+      return { proposal: found.proposal, result: outcome }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      ledger.decideProposal(id, 'invalid', { time, result: { error: message } })
+      throw err
+    }
+  }
+
+  function dismissReviewProposalById(store, id, time = Date.now()) {
+    const ledger = getReviewLedger(store)
+    const proposal = ledger.decideProposal(id, 'dismissed', { time })
+    return { proposal }
+  }
+
   /** Start a one-time historical backfill for a workspace if the query service exists. */
   function maybeBootstrap(store) {
     if (stopped || !config.bootstrap) return
@@ -323,6 +492,7 @@ export function apply(ctx, rawConfig) {
       store.touch()
       saveNow(store)
       info(`nobody-memory: 历史回填完成 ${store.data.key}：扫描 ${scannedSessions} 个会话，学习 ${learnedMessages} 条用户消息${partial ? '（达到上限，部分完成）' : ''}`)
+      scheduleReviewCheck(store, 1000)
     } catch (err) {
       if (stopped || !store.alive) return
       store.data.bootstrap.status = 'error'
@@ -346,6 +516,7 @@ export function apply(ctx, rawConfig) {
       const store = getStore(sessionCwd(session))
       if (store?.dirty) saveNow(store)
       if (store && config.autoConfirm && config.autoConsolidate) scheduleConsolidation(store)
+      if (store) scheduleReviewCheck(store, Math.max(50, Math.min(1000, config.consolidateDelayMs)))
       return
     }
     if (event.type !== 'user/message') return
@@ -492,6 +663,17 @@ export function apply(ctx, rawConfig) {
 
     if (action === 'status') {
       return store.renderStatus()
+    }
+    if (action === 'reviews') {
+      const ledger = getReviewLedger(store)
+      const reports = ledger.listReports(Math.max(1, Math.min(5, Math.floor(limitValue ?? 3))))
+      if (!reports.length) return 'Nobody-Memory · reviews：还没有 AI 自检报告。'
+      const lines = [`Nobody-Memory · reviews · ${store.data.title}（最近 ${reports.length} 份${config.reviewAi ? '' : '；reviewAi 当前关闭'}）`]
+      for (const report of reports) {
+        lines.push('')
+        lines.push(formatReviewReport(report, { limit: 5 }))
+      }
+      return toolText(lines)
     }
     if (action === 'recall') {
       const result = store.recall({ query: args.query, limit: limitValue, topicId: currentTopicId })
@@ -712,13 +894,35 @@ export function apply(ctx, rawConfig) {
       const aiNote = result.aiError ? `（模型失败：${safeInline(result.aiError, 120)}）` : ''
       return `Nobody-Memory · 睡眠整理完成：处理片段 ${result.batch} 条${result.remaining > 0 ? `（还有 ${result.remaining} 条待后续整理）` : ''}；本地观察 ${result.localExtracted}；模型提炼 ${result.aiExtracted}${aiNote}；晋升 ${result.promoted}；淘汰暂定 ${result.pruned}。`
     }
+    if (action === 'review') {
+      const result = await runReviewNow(store, { trigger: 'manual' })
+      if (!result.ok) return `Nobody-Memory · AI 自检未完成：${safeInline(result.error || '未知错误', 240)}`
+      return formatReviewReport(result.report) + saveNow(store)
+    }
+    if (action === 'review_apply') {
+      if (typeof args.id !== 'string' || !args.id) throw new Error('review_apply 需要建议 id（可用 reviews 查看报告和建议 id）')
+      const applied = applyReviewProposalById(store, args.id, Date.now())
+      const detail = applied.result || {}
+      let summary = `已采纳 AI 自检建议 [${args.id}]（${detail.action || 'unknown'}）`
+      if (detail.action === 'merge') summary += `：合并 ${detail.mergedFrom?.length || 0} 条 → [${detail.entryId}]`
+      else if (detail.action === 'correct') summary += `：已纠正 → [${detail.entryId}]`
+      else if (detail.action === 'forget') summary += `：已删除 [${detail.entryId}] 并写入墓碑`
+      else if (detail.action === 'mark_outdated') summary += `：已标记过时 [${detail.entryId}]`
+      else if (detail.action === 'move_topic') summary += `：[${detail.entryId}] 已移动到 ${detail.topicId ?? '工作区通用'}`
+      return summary + saveNow(store)
+    }
+    if (action === 'review_dismiss') {
+      if (typeof args.id !== 'string' || !args.id) throw new Error('review_dismiss 需要建议 id（可用 reviews 查看报告和建议 id）')
+      dismissReviewProposalById(store, args.id, Date.now())
+      return `已忽略 AI 自检建议 [${args.id}]，不会修改任何记忆。`
+    }
     if (action === 'forget') {
       if (typeof args.id !== 'string' || !args.id) throw new Error('forget 需要 id（可用 status/recall 查看条目 id）')
       const removed = store.forget(args.id)
       if (!removed) return `未找到条目 [${safeInline(args.id, 80)}]，可能已经遗忘。`
       return `已遗忘 [${removed.id}]：${safeInline(removed.text, 160)}\n已记录删除墓碑：同一文本不会被自动重新记住（用户之后明确 remember 可覆盖）。` + saveNow(store)
     }
-    throw new Error('action 必须是 status / recall / history / conflicts / glossary / remember / propose / candidates / approve / reject / feedback / correct / consolidate / forget 之一')
+    throw new Error('action 必须是 status / recall / history / conflicts / glossary / remember / propose / candidates / approve / reject / feedback / correct / consolidate / forget / review / reviews / review_apply / review_dismiss 之一')
   }
 
   const toolDefinition = {
@@ -734,6 +938,7 @@ export function apply(ctx, rawConfig) {
       + 'action=remember 在用户要求记住、纠正或已明确确认时直接记录正式条目（需 text，可选 kind、tags、pinned、ttlDays 过期天数、topic；topic 默认 workspace 工作区通用，auto 表示当前主题，也可传主题 id）；'
       + 'action=correct 用 id 与 text 纠正一条记忆（旧条目封存为 superseded、旧文本加入墓碑不再自动学习，新内容成为稳定记忆；可选 kind）；用户说“你记错了/不是这样，是…”时优先用它；'
       + 'action=consolidate 立即执行一次睡眠整理（处理未整理片段、可选模型提炼、刷新等级与淘汰过期暂定；通常回合结束会自动做）；'
+      + 'action=review 立即运行一次 AI 记忆自检（需用户在配置开启 reviewAi:true，默认关闭且会调用模型；只生成审阅报告和建议，不修改记忆、不把模型输出当证据）；action=reviews 查看最近自检报告（可选 limit）；action=review_apply 用建议 id 采纳一条自检建议（仍走正常纠正/删除墓碑/过时/移动主题逻辑）；action=review_dismiss 忽略建议；'
       + 'action=feedback 用 id 与 verdict（useful/wrong/outdated/restore）校正排序；'
       + 'action=forget 用 id 永久删除本工作区条目。'
       + '当用户明确表达长期偏好、约定、重要决定、踩坑结论，或要求“记住”时主动记录或提出候选；'
@@ -741,16 +946,16 @@ export function apply(ctx, rawConfig) {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['status', 'recall', 'history', 'conflicts', 'glossary', 'remember', 'propose', 'candidates', 'approve', 'reject', 'feedback', 'correct', 'consolidate', 'forget'], description: '要执行的操作。' },
+        action: { type: 'string', enum: ['status', 'recall', 'history', 'conflicts', 'glossary', 'remember', 'propose', 'candidates', 'approve', 'reject', 'feedback', 'correct', 'consolidate', 'forget', 'review', 'reviews', 'review_apply', 'review_dismiss'], description: '要执行的操作。' },
         query: { type: 'string', description: 'recall / history / glossary 的检索词；省略则按重要度、最近片段或跨会话频率返回。' },
         text: { type: 'string', description: 'remember / propose 的正文，correct 的纠正后正文，或 approve 时对候选正文的修订，1~400 字。' },
         kind: { type: 'string', enum: ENTRY_KINDS, description: 'remember / propose 的条目类型，默认 fact；approve / correct 时可覆盖。' },
         tags: { type: 'array', items: { type: 'string' }, description: 'remember / propose 的可选标签。' },
         pinned: { type: 'boolean', description: 'remember / propose 时设为 true 以置顶并优先注入；approve 时可覆盖。' },
         ttlDays: { type: 'number', description: 'remember 的可选过期天数（>0 且 ≤3650）；到期后不再自动注入，可用 feedback restore 恢复。' },
-        id: { type: 'string', description: 'forget / feedback / correct 的条目 id（形如 m-...），或 approve / reject 的候选 id（形如 c-...）。' },
+        id: { type: 'string', description: 'forget / feedback / correct 的条目 id（形如 m-...），approve / reject 的候选 id（形如 c-...），或 review_apply / review_dismiss 的建议 id（形如 rp-...）。' },
         verdict: { type: 'string', enum: ['useful', 'wrong', 'outdated', 'restore'], description: 'feedback 的结论：有用、有误、已过时或恢复。' },
-        limit: { type: 'integer', description: 'recall / history / glossary / candidates 返回条数上限，默认 10 或 20，范围 1~50。' },
+        limit: { type: 'integer', description: 'recall / history / glossary / candidates / reviews 返回条数上限，默认 10、20 或 3，范围 1~50。' },
         minSessions: { type: 'integer', description: 'glossary 只返回至少出现在这么多个会话的术语，默认 2。' },
         topic: { type: 'string', description: "glossary / remember / propose / approve 的主题范围：'auto'（glossary 默认：先当前主题再通用；remember/propose 时为当前主题）、'workspace'（工作区通用，remember/propose 默认）或 status 输出里的主题 id（如 t-1）；approve 省略时沿用候选原来的主题。" },
         status: { type: 'string', enum: ['pending', 'approved', 'rejected', 'all'], description: 'candidates 的状态过滤，默认 pending。' },
@@ -765,7 +970,7 @@ export function apply(ctx, rawConfig) {
         return [{ type: 'text', text: typeof value === 'string' ? value : String(value) }]
       },
     },
-    timeoutMs: 30000,
+    timeoutMs: 120000,
     async execute(args, exec) {
       if (exec?.signal?.aborted) throw new Error('workspace_memory 已取消')
       return executeTool(args || {}, exec)
@@ -804,12 +1009,28 @@ export function apply(ctx, rawConfig) {
           }
         }
       }
+      if (!early && url.pathname === `${API_PREFIX}/review`) {
+        const result = await handleReviewRequest({
+          csrf: apiCsrf,
+          getStoreByKey,
+          getReviewState: (store) => reviewStateForStore(store),
+          runReview: (store) => runReviewNow(store, { trigger: 'manual' }),
+          applyProposal: (store, id, time) => applyReviewProposalById(store, id, time),
+          dismissProposal: (store, id, time) => dismissReviewProposalById(store, id, time),
+          request: { method, headers: req.headers || {}, body },
+          now: Date.now,
+        })
+        status = result.status
+        payload = result.body
+        early = true
+      }
       if (!early) {
         const result = handleApiRequest({
           dataDir,
           csrf: apiCsrf,
           getStoreByKey,
           getOpenStores: () => [...stores.values()],
+          getReviewState: (store) => reviewStateForStore(store),
           request: {
             method,
             pathname: url.pathname,
@@ -890,6 +1111,10 @@ export function apply(ctx, rawConfig) {
         consolidationTimers.clear()
         consolidationRunning.clear()
         consolidationAgain.clear()
+        for (const pending of reviewTimers.values()) clearTimeout(pending)
+        reviewTimers.clear()
+        reviewRunning.clear()
+        reviewLedgers.clear()
         for (const store of stores.values()) {
           store.alive = false
           if (store.dirty) {

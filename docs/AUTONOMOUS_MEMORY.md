@@ -66,7 +66,16 @@
 - 条目卡片显示等级徽章（暂定/稳定/核心）、证据条数、独立会话数、来源、人工纠正次数、已被纠正/已过期徽章；编辑表单提示“修改正文或类型会记为人工纠正”；已纠正旧条目只读（可删除）。
 - `GET state` 返回条目这些字段及 `workspace.tombstones`/`workspace.consolidation`。
 
-## 7. 已知限制
+## 7. 定期 AI 自检（v0.9.0）
+
+睡眠整理从新片段提取记忆；定期自检对**已有记忆**做质量审计，二者独立。自检默认关闭（`reviewAi:false`），开启后用 `reviewInterval:weekly|monthly` 选择每周（7 天）或每月（30 天）。首次开启在下个周期到期，也可手动立即运行。
+
+- 到期状态按工作区持久化到 `reviews/<wsp-key>.json`（`nextDueAt`、`lastAttemptAt`/`lastSuccessAt`、错误、最近 12 份报告）；在打开工作区与 `turn/end` 检查，不依赖常驻长定时器。错过周期在下一次活跃时补跑。
+- 模型输入最多 120 条活跃记忆的紧凑快照、确定性冲突对、主题和统计；默认不发送原始 episodes。`reviewProvider`/`reviewModel` 为空时依次回退 `consolidateProvider`/`consolidateModel` 和默认模型选择。
+- 模型只返回 JSON：`summary`、`findings`（引用真实条目 id）与 `proposals`（`merge`/`correct`/`forget`/`mark_outdated`/`move_topic`）。未知引用被丢弃；建议先进入 `pending`，用户通过 `review_apply` 或面板采纳后才走正常 store 操作，`review_dismiss` 只标记忽略。
+- 报告与建议**不注入系统提示、不计入证据、不自动修改记忆**；模型失败只记录 `lastError` 并在至少 6 小时后重试。空工作区只生成空报告、不调用模型。
+
+## 8. 已知限制
 
 - 自动提取的质量取决于高精度规则或可选模型；本地规则仍可能误提/漏提，低证据暂定条目可被用户纠正或自动过期。
 - 晋升阈值是启发式，不是统计保证；没有“真实成功率”在线学习。

@@ -10,7 +10,7 @@ It is deliberately small to operate: **no third-party runtime dependencies, no e
 
 - **Package**: `dsh-nobody-memory` on npm — [npmjs.com/package/dsh-nobody-memory](https://www.npmjs.com/package/dsh-nobody-memory)
 - **Repository**: [github.com/NobodyIdol/nobody-memory](https://github.com/NobodyIdol/nobody-memory)
-- **Version**: `0.8.2` (schema v2)
+- **Version**: `0.9.0` (schema v2)
 - **License**: MIT
 
 ## Why Nobody-Memory?
@@ -24,6 +24,7 @@ It is deliberately small to operate: **no third-party runtime dependencies, no e
 | **Correctable, not a black box** | `correct` supersedes old entries and tombstones the old wording; `forget`/`reject` write SHA-256 text tombstones without storing the raw text; TTL, feedback, conflict hints, and restore are built in. |
 | **Workspace isolation** | Memory is keyed by the workspace directory. The model cannot choose another workspace through tool arguments. |
 | **DSH-native** | One `workspace_memory` tool, a Settings panel, automatic system-prompt injection, episodic recall, and offline team export/import CLI scripts. |
+| **Optional periodic AI self-review** | Off by default. Weekly or monthly review of existing memories with findings and user-approved cleanup suggestions; reports are never injected or counted as evidence. |
 
 ## At a glance
 
@@ -33,7 +34,8 @@ It is deliberately small to operate: **no third-party runtime dependencies, no e
 | Plugin row id | `nobody-memory` |
 | Tool name | `workspace_memory` |
 | Storage | Local JSON: `%USERPROFILE%\.dsh\lingshu-workspace-memory\workspaces\wsp-*.json` (or `$DSH_HOME/lingshu-workspace-memory/...`; legacy directory name kept for data compatibility) |
-| Tests | 59 automated tests (`node --test test/*.test.js`) |
+| Review storage | Separate JSON ledger under `<dataDir>/reviews/<workspace-key>.json`; never injected into prompts |
+| Tests | 67 automated tests (`node --test test/*.test.js`) |
 | Runtime dependencies | None (Node built-ins and DSH services only) |
 
 ## Install
@@ -65,7 +67,7 @@ After installing and enabling the plugin, open a new session in the target works
 
 ## What gets injected (actual example)
 
-The following blocks are real output from the current store methods on a synthetic workspace with synthetic sample memories. The prompt labels are Chinese in v0.8.2; the entries themselves can be in any language.
+The following blocks are real output from the current store methods on a synthetic workspace with synthetic sample memories. The prompt labels are Chinese in v0.9.0; the entries themselves can be in any language.
 
 **Regular workspace memory block** (`renderInjection`, `maxChars: 1200`):
 
@@ -153,11 +155,31 @@ Repeated observations in one session increase evidence count but not independent
 - Local deterministic rules backfill extraction for episodes that missed real-time extraction, refresh tiers, and optionally prune low-evidence tentative entries older than `tentativePruneDays` (default 45 days; `0` disables). Stable, core, and manual entries are never auto-pruned.
 - `consolidateAi:false` by default. When enabled, the plugin calls the host's DSH `llm` service (with `consolidateProvider`/`consolidateModel` or the default model), asks for at most 8 `{text, kind, episodeIds}` items, and rejects any item that does not cite a real episode from that batch. Model failures degrade to local consolidation results. The automated suite covers this path with a mock LLM stream; validate against your provider before relying on it.
 
+### Periodic AI self-review (v0.9.0)
+
+Sleep consolidation extracts new memories from new episodes; **AI self-review** is a separate, optional quality check over the memories already stored in a workspace. It is **off by default** and never runs unless `reviewAi:true` (or an explicit manual tool request when enabled).
+
+```yaml
+- id: nobody-memory
+  name: 'dsh-nobody-memory'
+  config:
+    reviewAi: true
+    reviewInterval: weekly   # weekly (7 days) or monthly (30 days)
+```
+
+- **Schedule**: the first enable schedules the first automatic run one full interval later; manual "Run review now" is available immediately. Due checks are persisted per workspace (`nextDueAt`, `lastRunAt`, run count, last error) and evaluated when the workspace is opened and at `turn/end`, so a review missed while DSH was closed runs on the next active opportunity. Long-lived timers are not required for correctness.
+- **Input**: a bounded snapshot of up to 120 active entries (text, kind, tier, topic, tags, evidence counts, timestamps), deterministic conflict pairs, topics, and aggregate statistics. Raw episode text is **not** sent to the model; entries are sent only because the review needs to read what is stored.
+- **Output**: a structured JSON report with a short summary, limited findings (duplicate, conflict, outdated, stale, weak evidence, scope, unclear), and limited cleanup proposals. Every entry/topic citation is checked against the exact snapshot sent; unknown ids are dropped. Supported proposals are `merge`, `correct`, `forget`, `mark_outdated`, and `move_topic`.
+- **Human-in-the-loop**: reports and proposals live in a separate ledger under `<dataDir>/reviews/<workspace-key>.json` (12 reports retained). They are **never injected into system prompts and never counted as memory evidence**. Pending proposals require approval (`workspace_memory action=review_apply` or the settings panel); applying one goes through the normal store operations, so correction/tombstone/audit rules still apply. `review_dismiss` or the panel's Dismiss button leaves memory untouched.
+- **Tools**: `workspace_memory action=review` runs a review immediately (only when `reviewAi:true`), `action=reviews` lists recent reports, `action=review_apply` applies a proposal by id, and `action=review_dismiss` dismisses one by id.
+- **Failure handling**: model/route/timeout errors are recorded as `lastError`; the next automatic retry waits at least 6 hours. A workspace with no active entries gets an empty local report without calling the model. No memory is changed on failure.
+- **Privacy / cost**: enabling the review sends stored memory entries (not raw episodes) to the configured model provider; review calls use the DSH `llm` service and are opt-in. `reviewProvider`/`reviewModel` fall back to `consolidateProvider`/`consolidateModel` and then the current default model selection.
+
 ## Tool and settings panel
 
 `workspace_memory` exposes:
 
-`status`, `recall`, `history`, `conflicts`, `glossary`, `remember`, `propose`, `candidates`, `approve`, `reject`, `feedback`, `correct`, `consolidate`, `forget`
+`status`, `recall`, `history`, `conflicts`, `glossary`, `remember`, `propose`, `candidates`, `approve`, `reject`, `feedback`, `correct`, `consolidate`, `forget`, `review`, `reviews`, `review_apply`, `review_dismiss`
 
 Key tool behaviors:
 
@@ -166,8 +188,9 @@ Key tool behaviors:
 - `remember` writes directly and accepts `kind`, `tags`, `pinned`, `topic` (`workspace`, `auto`, or a topic id), and `ttlDays`.
 - `propose` creates a pending candidate for explicit user confirmation; `approve` requires explicit consent and can revise text/kind/topic/pinned; `reject` never creates an entry.
 - `history` searches or lists sanitized user-message episodes in the current workspace only.
+- `review`, `reviews`, `review_apply`, and `review_dismiss` run periodic review, list reports, and accept or ignore individual suggestions. Review output never modifies memory until a suggestion is explicitly applied.
 
-The **Settings → Nobody-Memory** panel includes a workspace selector, overview counters, pending proposals (only shown when present; normally empty in default automatic mode), editable entries with tier/evidence/source badges, automatic topic cards, collapsed manual topic tools, glossary terms, and JSON export for the selected workspace. Host management routes are under `/plugins/nobody-memory/api/*`, require authentication, validate workspace keys, and require a per-plugin CSRF token for POST actions.
+The **Settings → Nobody-Memory** panel includes a workspace selector, overview counters, an **AI self-review** card (enabled/disabled state, interval, last/next run, last error, latest report, findings, pending suggestions with Apply/Dismiss actions, and report history), pending proposals (only shown when present; normally empty in default automatic mode), editable entries with tier/evidence/source badges, automatic topic cards, collapsed manual topic tools, glossary terms, and JSON export for the selected workspace. Host management routes are under `/plugins/nobody-memory/api/*`, require authentication, validate workspace keys, and require a per-plugin CSRF token for POST actions (the self-review endpoint is `/plugins/nobody-memory/api/review`).
 
 ## Configuration essentials
 
@@ -184,6 +207,10 @@ Overrides live in the profile's `cordis.patch.yml` under the `nobody-memory` row
 | `autoConsolidate` | `true` | Run sleep consolidation after turn end |
 | `consolidateAi` | `false` | Optional LLM-assisted consolidation through the DSH `llm` service |
 | `consolidateProvider` / `consolidateModel` | `''` | Optional model route for LLM consolidation |
+| `reviewAi` | `false` | Enable periodic AI self-review (weekly/monthly; requires a configured model) |
+| `reviewInterval` | `weekly` | Review cadence: `weekly` (7 days) or `monthly` (30 days) |
+| `reviewProvider` / `reviewModel` | `''` | Optional separate route for self-review; empty falls back to consolidation route or the default model selection |
+| `reviewTimeoutMs` | `30000` | Per-review model timeout in milliseconds (1000–120000) |
 | `tentativePruneDays` | `45` | Prune low-evidence tentative entries after this many days; `0` disables |
 | `injectChars` | `1200` | Maximum characters in the main memory block (600–6000) |
 | `maxInjectedEntries` | `8` | Maximum entries in the injection block |
@@ -202,7 +229,8 @@ Overrides live in the profile's `cordis.patch.yml` under the `nobody-memory` row
 - **JSON, not Markdown notes**: the store is not a human-editable Markdown vault. Use JSON export and the offline team merge script for portability; real-time multi-device sync is not implemented.
 - **Shared memory is offline**: `scripts/import-workspace.mjs --file <export.json> --workspace-cwd <target-workspace> [--team <label>] [--dry-run]` merges exported entries/episodes; topics, terms, candidates, and stats are not imported. Stop the plugin while importing to avoid host cache overwrite, then re-enable it.
 - **Episodes from deployment onward**: history backfill covers vocabulary/topics and does not automatically backfill all past episodes; the optional `scripts/import-lingshu.mjs` handles Lingshu migration.
-- **Known verification gaps**: the settings panel is covered by API/unit tests and slot registration checks, but browser visual/interaction verification in this environment remains incomplete. The optional LLM consolidation path is tested with a mock stream rather than every real provider.
+- **AI review is opt-in and read-only until approved**: it sends stored memory entries to the configured model provider, not raw episodes, and its reports/proposals stay in a separate ledger that is never injected. Model failures leave memory unchanged. The optional LLM consolidation and self-review paths are tested with a mock stream rather than every real provider.
+- **Known verification gaps**: the settings panel is covered by API/unit tests and slot registration checks, but browser visual/interaction verification in this environment remains incomplete.
 
 ## Development
 
@@ -219,10 +247,11 @@ The repository layout:
 - `src/vocabulary.js` — segmentation and sanitization
 - `src/workspace.js` — config validation and workspace paths
 - `src/web_api.js` — authenticated host management API
-- `src/candidates.js`, `src/sleep.js` — extraction rules and optional LLM prompt/response handling
+- `src/candidates.js`, `src/sleep.js` — extraction rules and optional LLM extraction prompt/response handling
+- `src/review.js` — periodic AI self-review ledger, snapshot/prompt/validation, and proposal application
 - `client.js` — Settings → Nobody-Memory React view (plain browser module)
 - `scripts/` — Lingshu migration and team workspace import/export CLIs
-- `test/` — 59 automated tests
+- `test/` — 67 automated tests (including `test/review.test.js` for ledger, validation, proposals, and review API)
 - `docs/AUTONOMOUS_MEMORY.md` — full automatic-memory and consolidation design (Chinese)
 - `docs/LINGSHU_ABSORPTION.md` — background on the Lingshu capability review and migration (Chinese)
 - `README.zh.md` — full Chinese documentation, complete config table, and historical verification records
@@ -232,7 +261,7 @@ The repository layout:
 - [Chinese README (full feature reference, config table, verification history)](README.zh.md)
 - [Automatic memory and consolidation design](docs/AUTONOMOUS_MEMORY.md)
 - [Lingshu capability review and migration record](docs/LINGSHU_ABSORPTION.md)
-- Version history: v0.1–v0.4 added topic clustering, candidate confirmation, and the settings panel; v0.5.0 added native episodic memory; v0.6.0 migrated Lingshu data and removed the runtime dependency on Lingshu; v0.7.0 added BM25/topic expansion, decay, TTL, conflicts, and team import/export; v0.8.0 added automatic evidence tiers, corrections/tombstones, and sleep consolidation; v0.8.1 made the settings panel automatic-first; v0.8.2 adds the DSH `0.4.0-rc.1` compatibility declaration; the npm package is published as `dsh-nobody-memory`.
+- Version history: v0.1–v0.4 added topic clustering, candidate confirmation, and the settings panel; v0.5.0 added native episodic memory; v0.6.0 migrated Lingshu data and removed the runtime dependency on Lingshu; v0.7.0 added BM25/topic expansion, decay, TTL, conflicts, and team import/export; v0.8.0 added automatic evidence tiers, corrections/tombstones, and sleep consolidation; v0.8.1 made the settings panel automatic-first; v0.8.2 added the DSH `0.4.0-rc.1` compatibility declaration; v0.9.0 adds optional weekly/monthly AI self-review with reports and user-approved cleanup proposals; the npm package is published as `dsh-nobody-memory`.
 
 ## License
 

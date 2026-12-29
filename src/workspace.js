@@ -64,6 +64,12 @@ export const DEFAULTS = Object.freeze({
   consolidateModel: '',
   consolidateTimeoutMs: 20000,
   tentativePruneDays: 45,
+  // Periodic AI self-review (v0.9.0): off by default, weekly or monthly.
+  reviewAi: false,
+  reviewInterval: 'weekly',
+  reviewProvider: '',
+  reviewModel: '',
+  reviewTimeoutMs: 30000,
 })
 
 export function resolveConfig(raw) {
@@ -71,7 +77,7 @@ export function resolveConfig(raw) {
     throw new Error('nobody-memory: config 必须是映射对象')
   }
   const config = { ...DEFAULTS, ...(raw || {}) }
-  for (const key of ['learn', 'inject', 'bootstrap', 'injectSubagents', 'autoPropose', 'episodic', 'autoConfirm', 'autoConsolidate', 'consolidateAi']) {
+  for (const key of ['learn', 'inject', 'bootstrap', 'injectSubagents', 'autoPropose', 'episodic', 'autoConfirm', 'autoConsolidate', 'consolidateAi', 'reviewAi']) {
     if (typeof config[key] !== 'boolean') throw new Error(`nobody-memory: ${key} 必须是布尔值`)
   }
   for (const key of ['minSessions', 'maxInjectedEntries', 'maxInjectedTerms', 'injectChars', 'persistDebounceMs', 'maxBootstrapSessions', 'maxBootstrapMessages']) {
@@ -131,7 +137,7 @@ export function resolveConfig(raw) {
     throw new Error('nobody-memory: decayHalfLifeDays 必须是非负整数（0 表示关闭时间衰减）')
   }
   config.decayHalfLifeDays = Math.min(3650, config.decayHalfLifeDays)
-  for (const key of ['consolidateDelayMs', 'consolidateBatchSize', 'consolidateTimeoutMs', 'tentativePruneDays']) {
+  for (const key of ['consolidateDelayMs', 'consolidateBatchSize', 'consolidateTimeoutMs', 'tentativePruneDays', 'reviewTimeoutMs']) {
     if (!Number.isInteger(config[key]) || config[key] < 0) throw new Error(`nobody-memory: ${key} 必须是非负整数`)
   }
   config.consolidateDelayMs = Math.max(50, Math.min(60000, config.consolidateDelayMs))
@@ -139,7 +145,11 @@ export function resolveConfig(raw) {
   config.consolidateBatchSize = Math.min(50, config.consolidateBatchSize)
   config.consolidateTimeoutMs = Math.max(1000, Math.min(120000, config.consolidateTimeoutMs))
   config.tentativePruneDays = Math.min(3650, config.tentativePruneDays)
-  for (const key of ['consolidateProvider', 'consolidateModel']) {
+  config.reviewTimeoutMs = Math.max(1000, Math.min(120000, config.reviewTimeoutMs))
+  if (typeof config.reviewInterval !== 'string' || !['weekly', 'monthly'].includes(config.reviewInterval)) {
+    throw new Error('nobody-memory: reviewInterval 必须是 weekly 或 monthly')
+  }
+  for (const key of ['consolidateProvider', 'consolidateModel', 'reviewProvider', 'reviewModel']) {
     if (typeof config[key] !== 'string') throw new Error(`nobody-memory: ${key} 必须是字符串`)
     config[key] = config[key].trim().slice(0, 200)
   }

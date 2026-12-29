@@ -41,6 +41,17 @@ window.__ModuleLoader__.load({
         termsTitle: '术语概览', generalTerms: '跨主题通用术语', globalTerms: '全局高频术语', noTerms: '暂无', topicTerms: '主题术语',
         footer: '数据文件：', sessionMeta: '条用户消息', updated: '更新',
         done: '已完成', approvedNotice: '已确认候选，写入正式记忆。', rejectedNotice: '已忽略候选。', renamedNotice: '主题名称已保存。', mergedNotice: '主题已合并。', rebuiltNotice: '主题已重建。', splitNotice: '已为该会话新建主题。', updatedNotice: '条目已更新。', deletedNotice: '条目已删除。', feedbackNotice: '条目反馈已更新。',
+        reviewTitle: 'AI 自检', reviewEnabled: '已开启', reviewDisabled: '未开启', reviewPending: '条建议待处理',
+        reviewHint: '开启后按周或月调用你配置的模型检查已有记忆，给出摘要、问题和整理建议；默认关闭。报告只用于审阅，不会自动修改记忆，也不会作为证据注入提示。',
+        reviewDisabledHint: '在 profile 的 cordis.patch.yml 中设置 reviewAi: true，并选择 reviewInterval: weekly 或 monthly 后生效；下面仍可查看历史报告。',
+        reviewInterval: '自检周期', reviewWeekly: '每周', reviewMonthly: '每月', reviewLast: '上次自检', reviewNext: '下次自检', reviewNever: '尚未运行',
+        reviewRunNow: '立即自检', reviewRunning: '自检中…', reviewNoReports: '还没有自检报告。开启并到达周期后会自动运行，也可以手动立即自检。',
+        reviewLastError: '上次自检失败', reviewReport: '最新报告', reviewHistory: '历史报告', reviewFindings: '发现', reviewProposals: '建议',
+        reviewNoFindings: '未发现问题。', reviewNoProposals: '没有整理建议。', reviewApply: '采纳', reviewDismiss: '忽略',
+        reviewActionMerge: '合并', reviewActionCorrect: '纠正', reviewActionForget: '删除', reviewActionMarkOutdated: '标记过时', reviewActionMoveTopic: '移动主题',
+        reviewStatusPending: '待确认', reviewStatusApplied: '已采纳', reviewStatusDismissed: '已忽略', reviewStatusFailed: '处理失败', reviewStatusInvalid: '建议失效',
+        reviewConfidence: '置信度', reviewTriggerManual: '手动触发', reviewTriggerScheduled: '定期触发',
+        reviewRunQueued: 'AI 自检完成。', reviewAppliedNotice: '已采纳自检建议。', reviewDismissedNotice: '已忽略自检建议。', colon: '：',
         loadError: '读取失败', actionError: '操作失败',
       },
       en: {
@@ -72,6 +83,17 @@ window.__ModuleLoader__.load({
         termsTitle: 'Vocabulary', generalTerms: 'Cross-topic general terms', globalTerms: 'Workspace frequent terms', noTerms: 'None', topicTerms: 'Topic terms',
         footer: 'Data file: ', sessionMeta: 'user messages', updated: 'Updated',
         done: 'Done', approvedNotice: 'Candidate confirmed as memory.', rejectedNotice: 'Candidate ignored.', renamedNotice: 'Topic name saved.', mergedNotice: 'Topics merged.', rebuiltNotice: 'Topics rebuilt.', splitNotice: 'New topic created for that session.', updatedNotice: 'Entry updated.', deletedNotice: 'Entry deleted.', feedbackNotice: 'Entry feedback updated.',
+        reviewTitle: 'AI self-review', reviewEnabled: 'On', reviewDisabled: 'Off', reviewPending: 'pending suggestions',
+        reviewHint: 'When enabled, a weekly or monthly model review audits existing memories and returns a summary, findings, and cleanup suggestions; off by default. Reports are for review only — they never modify memories automatically or enter the prompt as evidence.',
+        reviewDisabledHint: 'Enable it in the profile cordis.patch.yml with reviewAi: true and choose reviewInterval: weekly or monthly; past reports remain visible below.',
+        reviewInterval: 'Interval', reviewWeekly: 'Weekly', reviewMonthly: 'Monthly', reviewLast: 'Last review', reviewNext: 'Next review', reviewNever: 'Not run yet',
+        reviewRunNow: 'Run review now', reviewRunning: 'Reviewing…', reviewNoReports: 'No review reports yet. When enabled, the first automatic review runs after one interval; you can also run one now.',
+        reviewLastError: 'Last review failed', reviewReport: 'Latest report', reviewHistory: 'Report history', reviewFindings: 'Findings', reviewProposals: 'Suggestions',
+        reviewNoFindings: 'No findings.', reviewNoProposals: 'No cleanup suggestions.', reviewApply: 'Apply', reviewDismiss: 'Dismiss',
+        reviewActionMerge: 'Merge', reviewActionCorrect: 'Correct', reviewActionForget: 'Forget', reviewActionMarkOutdated: 'Mark outdated', reviewActionMoveTopic: 'Move topic',
+        reviewStatusPending: 'Pending', reviewStatusApplied: 'Applied', reviewStatusDismissed: 'Dismissed', reviewStatusFailed: 'Failed', reviewStatusInvalid: 'Invalid',
+        reviewConfidence: 'Confidence', reviewTriggerManual: 'Manual', reviewTriggerScheduled: 'Scheduled',
+        reviewRunQueued: 'AI self-review finished.', reviewAppliedNotice: 'Suggestion applied.', reviewDismissedNotice: 'Suggestion dismissed.', colon: ': ',
         loadError: 'Load failed', actionError: 'Action failed',
       },
     }
@@ -385,6 +407,115 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function formatTime(value, t) {
+      if (!Number.isFinite(value)) return t('reviewNever')
+      try { return new Date(value).toLocaleString() } catch { return new Date(value).toISOString() }
+    }
+
+    function reviewIntervalLabel(value, t) {
+      return value === 'monthly' ? t('reviewMonthly') : t('reviewWeekly')
+    }
+
+    function reviewActionLabel(action, t) {
+      const map = {
+        merge: 'reviewActionMerge', correct: 'reviewActionCorrect', forget: 'reviewActionForget',
+        mark_outdated: 'reviewActionMarkOutdated', move_topic: 'reviewActionMoveTopic',
+      }
+      return t(map[action] || action)
+    }
+
+    function reviewStatusLabel(status, t) {
+      const map = {
+        pending: 'reviewStatusPending', applied: 'reviewStatusApplied', dismissed: 'reviewStatusDismissed',
+        failed: 'reviewStatusFailed', invalid: 'reviewStatusInvalid',
+      }
+      return t(map[status] || status)
+    }
+
+    function ReviewSection({ state, t, runReviewAction, busy }) {
+      const review = state.review
+      if (!review) return null
+      const reports = Array.isArray(review.reports) ? review.reports : []
+      const latest = reports[0] || null
+      const pending = latest ? (latest.proposals || []).filter((proposal) => proposal.status === 'pending') : []
+      const renderReport = (report) => h('div', { className: 'nm-card', key: report.id || 'report' },
+        h('div', { className: 'nm-row' },
+          h(Badge, { tone: 'brand' }, report.trigger === 'manual' ? t('reviewTriggerManual') : t('reviewTriggerScheduled')),
+          h(Badge, null, reviewIntervalLabel(report.interval, t)),
+          h('span', { className: 'nm-muted' }, formatTime(report.createdAt, t)),
+          report.model && h('span', { className: 'nm-muted nm-mono' }, `${report.provider || ''}/${report.model}`),
+        ),
+        h('p', { className: 'nm-text' }, report.summary || ''),
+        (report.findings || []).length > 0
+          ? h(React.Fragment, null,
+              h('h3', { style: { fontSize: '12px', margin: '10px 0 0', fontWeight: 600 } }, `${t('reviewFindings')}（${report.findings.length}）`),
+              report.findings.map((finding) => h('div', { className: 'nm-subcard', key: finding.id },
+                h('div', { className: 'nm-row' },
+                  h(Badge, { tone: finding.severity === 'high' ? 'error' : finding.severity === 'medium' ? 'warn' : null }, finding.severity || 'medium'),
+                  h(Badge, null, finding.type || 'other'),
+                  (finding.entryIds || []).map((id) => h('span', { className: 'nm-muted nm-mono', key: id }, id)),
+                ),
+                h('p', { className: 'nm-text' }, finding.reason || ''),
+              )),
+            )
+          : h('p', { className: 'nm-muted' }, t('reviewNoFindings')),
+        (report.proposals || []).length > 0
+          ? h(React.Fragment, null,
+              h('h3', { style: { fontSize: '12px', margin: '10px 0 0', fontWeight: 600 } }, `${t('reviewProposals')}（${report.proposals.length}）`),
+              report.proposals.map((proposal) => h('div', { className: 'nm-subcard', key: proposal.id },
+                h('div', { className: 'nm-row' },
+                  h(Badge, { tone: proposal.status === 'pending' ? 'brand' : null }, reviewActionLabel(proposal.action, t)),
+                  h(Badge, { tone: proposal.status === 'pending' ? 'warn' : proposal.status === 'applied' ? 'success' : null }, reviewStatusLabel(proposal.status, t)),
+                  h('span', { className: 'nm-muted nm-mono' }, proposal.id),
+                  Number.isFinite(proposal.confidence) && h('span', { className: 'nm-muted' }, `${t('reviewConfidence')} ${Math.round(proposal.confidence * 100)}%`),
+                ),
+                h('div', { className: 'nm-row', style: { marginTop: '4px' } },
+                  (proposal.entryIds || []).map((id) => h('span', { className: 'nm-chip', key: id }, id)),
+                  proposal.topicId && h('span', { className: 'nm-chip' }, proposal.topicId),
+                ),
+                proposal.text && h('p', { className: 'nm-text' }, `→ ${proposal.text}`),
+                proposal.reason && h('p', { className: 'nm-hint' }, proposal.reason),
+                proposal.status === 'pending' && h('div', { className: 'nm-actions' },
+                  h('button', { type: 'button', className: 'nm-btn primary', disabled: Boolean(busy), onClick: () => runReviewAction('apply_proposal', { id: proposal.id }, 'reviewAppliedNotice') }, t('reviewApply')),
+                  h('button', { type: 'button', className: 'nm-btn', disabled: Boolean(busy), onClick: () => runReviewAction('dismiss_proposal', { id: proposal.id }, 'reviewDismissedNotice') }, t('reviewDismiss')),
+                ),
+              )),
+            )
+          : h('p', { className: 'nm-muted' }, t('reviewNoProposals')),
+      )
+      return h('section', { className: 'nm-section', id: 'nm-review' },
+        h('h2', null, t('reviewTitle'),
+          h(Badge, { tone: review.enabled ? 'success' : null }, review.enabled ? t('reviewEnabled') : t('reviewDisabled')),
+          pending.length > 0 && h(Badge, { tone: 'brand' }, `${pending.length} ${t('reviewPending')}`),
+        ),
+        h('p', { className: 'nm-hint' }, t('reviewHint')),
+        h('div', { className: 'nm-row', style: { marginTop: '8px' } },
+          h('span', { className: 'nm-muted' }, `${t('reviewInterval')}${t('colon')}${reviewIntervalLabel(review.interval, t)}`),
+          h('span', { className: 'nm-muted' }, `${t('reviewLast')}${t('colon')}${formatTime(review.lastSuccessAt || review.lastAttemptAt, t)}`),
+          h('span', { className: 'nm-muted' }, `${t('reviewNext')}${t('colon')}${formatTime(review.nextDueAt, t)}`),
+        ),
+        !review.enabled && h('p', { className: 'nm-muted' }, t('reviewDisabledHint')),
+        review.lastError && h('div', { className: 'nm-error', role: 'status' }, `${t('reviewLastError')}${t('colon')}${review.lastError}`),
+        h('div', { className: 'nm-actions' },
+          h('button', {
+            type: 'button', className: 'nm-btn primary',
+            disabled: Boolean(busy) || !review.enabled || review.running,
+            onClick: () => runReviewAction('run', {}, 'reviewRunQueued'),
+          }, review.running ? t('reviewRunning') : t('reviewRunNow')),
+        ),
+        !latest
+          ? h('p', { className: 'nm-muted' }, t('reviewNoReports'))
+          : h(React.Fragment, null,
+              h('h3', { style: { fontSize: '12px', margin: '12px 0 0', fontWeight: 600 } }, t('reviewReport')),
+              renderReport(latest),
+              reports.length > 1 && h('details', { className: 'nm-details' },
+                h('summary', null, `${t('reviewHistory')}（${reports.length - 1}）`),
+                reports.slice(1).map((report) => h('p', { key: report.id, className: 'nm-text nm-muted' }, `${formatTime(report.createdAt, t)} · ${report.summary || ''}`)),
+              ),
+            ),
+      )
+    }
+
     function Panel(props) {
       const lang = useLang(props.locale)
       const t = makeT(lang)
@@ -472,6 +603,29 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function runReviewAction(action, extra, successKey) {
+        if (busy) return false
+        setBusy('review:' + action)
+        setError('')
+        setNotice('')
+        try {
+          const data = await request('/review', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-nobody-memory-csrf': csrf },
+            body: JSON.stringify({ workspace: workspaceKey, action, ...extra }),
+          })
+          if (data.state) setState(data.state)
+          setNotice(successKey ? t(successKey) : t('done'))
+          refreshList()
+          return true
+        } catch (err) {
+          setError(`${t('actionError')}: ${err.message}`)
+          return false
+        } finally {
+          setBusy('')
+        }
+      }
+
       async function exportBackup() {
         if (!workspaceKey || busy) return
         setBusy('export')
@@ -532,6 +686,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'nm-stat' }, h('b', null, String(state.entries.length)), h('span', null, t('summaryEntries'))),
             h('div', { className: 'nm-stat' }, h('b', null, String(state.workspace.episodes ?? 0)), h('span', null, t('summaryEpisodes'))),
           ),
+          h(ReviewSection, { state, t, runReviewAction, busy }),
           h(CandidatesSection, { state, t, lang, runAction, busy }),
           h(EntriesSection, { state, t, lang, runAction, busy }),
           h(TopicsSection, { state, t, lang, runAction, busy }),

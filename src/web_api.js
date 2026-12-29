@@ -138,6 +138,16 @@ export function handleApiRequest(options) {
     if (!KEY_RE.test(key || '')) return null
     try { return getStoreByKey(key) || null } catch { return null }
   }
+  const stateFor = (store) => {
+    const state = buildWorkspaceState(store)
+    if (typeof options.getReviewState === 'function') {
+      try {
+        const review = options.getReviewState(store)
+        if (review) state.review = review
+      } catch { /* review state is optional for panel rendering */ }
+    }
+    return state
+  }
 
   try {
     if (pathname === `${API_PREFIX}/workspaces`) {
@@ -148,7 +158,7 @@ export function handleApiRequest(options) {
       if (method !== 'GET') return fail(405, '不支持的请求')
       const store = storeForKey(params.get('workspace') || '')
       if (!store) return fail(404, '工作区记忆不存在')
-      return ok({ csrf, state: buildWorkspaceState(store) })
+      return ok({ csrf, state: stateFor(store) })
     }
     if (pathname === `${API_PREFIX}/export`) {
       if (method !== 'GET') return fail(405, '不支持的请求')
@@ -249,11 +259,77 @@ export function handleApiRequest(options) {
           return fail(400, `未知操作：${action || '(空)'}`)
       }
       store.save()
-      return ok({ message, detail, state: buildWorkspaceState(store) })
+      return ok({ message, detail, state: stateFor(store) })
     }
     return fail(404, '接口不存在')
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return fail(400, message)
+  }
+}
+
+/**
+ * Async self-review API. Kept separate from the synchronous store actions
+ * because a review may call the host LLM. The index.js API adapter awaits
+ * this for POST /plugins/nobody-memory/api/review.
+ */
+export async function handleReviewRequest(options) {
+  const { csrf, getStoreByKey, getReviewState, runReview, applyProposal, dismissProposal, request } = options
+  const method = String(request.method || 'GET').toUpperCase()
+  const headers = request.headers || {}
+  const ok = (body, status = 200) => ({ status, body: { ok: true, ...body } })
+  const fail = (status, error) => ({ status, body: { ok: false, error } })
+  const stateFor = (store) => {
+    const state = buildWorkspaceState(store)
+    if (typeof getReviewState === 'function') {
+      try {
+        const review = getReviewState(store)
+        if (review) state.review = review
+      } catch { /* review state is optional */ }
+    }
+    return state
+  }
+  if (method !== 'POST') return fail(405, '不支持的请求')
+  if (!csrf || headerOf(headers, 'x-nobody-memory-csrf') !== csrf) {
+    return fail(403, 'CSRF 校验失败，请刷新 Nobody-Memory 面板后重试')
+  }
+  const body = request.body
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, '请求体必须是 JSON 对象')
+  const store = (() => {
+    const key = cleanString(body.workspace)
+    if (!KEY_RE.test(key)) return null
+    try { return getStoreByKey(key) || null } catch { return null }
+  })()
+  if (!store) return fail(404, '工作区记忆不存在')
+  const action = cleanString(body.action)
+  const time = typeof options.now === 'function' ? options.now() : Date.now()
+  try {
+    if (action === 'run') {
+      if (typeof runReview !== 'function') return fail(500, 'AI 自检不可用')
+      const result = await runReview(store)
+      if (!result || result.ok !== true) return fail(result?.busy ? 409 : 400, result?.error || 'AI 自检失败')
+      if (result.skipped === 'empty') return ok({ message: '当前没有可自检的活跃记忆条目。', report: result.report || null, state: stateFor(store) })
+      const report = result.report || null
+      const findings = Array.isArray(report?.findings) ? report.findings.length : 0
+      const proposals = Array.isArray(report?.proposals) ? report.proposals.length : 0
+      return ok({ message: `AI 自检完成：发现 ${findings} 条，建议 ${proposals} 条。`, report, state: stateFor(store) })
+    }
+    if (action === 'apply_proposal') {
+      const id = cleanString(body.id)
+      if (!id) return fail(400, '缺少自检建议 id')
+      if (typeof applyProposal !== 'function') return fail(500, 'AI 自检不可用')
+      const result = await applyProposal(store, id, time)
+      return ok({ message: `已采纳自检建议 [${id}]。`, detail: result || null, state: stateFor(store) })
+    }
+    if (action === 'dismiss_proposal') {
+      const id = cleanString(body.id)
+      if (!id) return fail(400, '缺少自检建议 id')
+      if (typeof dismissProposal !== 'function') return fail(500, 'AI 自检不可用')
+      const result = await dismissProposal(store, id, time)
+      return ok({ message: `已忽略自检建议 [${id}]。`, detail: result || null, state: stateFor(store) })
+    }
+    return fail(400, `未知操作：${action || '(空)'}`)
+  } catch (err) {
+    return fail(400, err instanceof Error ? err.message : String(err))
   }
 }
